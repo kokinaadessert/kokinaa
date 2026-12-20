@@ -1,0 +1,17 @@
+name: Keep Supabase Alive
+
+on:
+  schedule:
+    - cron: '0 3 */3 * *' # Jalan otomatis tiap 3 hari jam 10.00 WIB
+  workflow_dispatch:       # Supaya bisa dites manual kapan saja
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase menu_items
+        run: |
+          curl -sf "https://yzolohujsjmziyenpnrj.supabase.co/rest/v1/menu_items?select=id&limit=1" \
+            -H "apikey: sb_publishable_tItrG8O25T3ytRwRzPEI8A_7o5RkWCQ" \
+            > /dev/null
+          echo "Supabase ping OK"
