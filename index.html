@@ -2218,6 +2218,82 @@
       return h;
     }
 
+    let refreshInFlight = null;
+
+    function getJwtExpMs(token) {
+      try {
+        const parts = String(token || '').split('.');
+        if (parts.length !== 3) return 0;
+        const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const json = JSON.parse(atob(b64));
+        return Number(json.exp) ? Number(json.exp) * 1000 : 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    function isAdminTokenExpiringSoon() {
+      if (!adminSession || !adminSession.access_token) return true;
+      const expMs = Number(adminSession.expires_at) || getJwtExpMs(adminSession.access_token);
+      if (!expMs) return false;
+      return Date.now() >= (expMs - 60000);
+    }
+
+    async function refreshAdminSession() {
+      if (!adminSession || !adminSession.refresh_token) return false;
+      if (refreshInFlight) return refreshInFlight;
+
+      refreshInFlight = (async () => {
+        try {
+          const res = await fetch(`${SUPABASE_CONFIG.url}/auth/v1/token?grant_type=refresh_token`, {
+            method: 'POST',
+            headers: {
+              apikey: SUPABASE_CONFIG.publishableKey,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({ refresh_token: adminSession.refresh_token })
+          });
+          if (!res.ok) return false;
+          const data = await res.json();
+          if (!data || !data.access_token) return false;
+          const expMs = data.expires_at
+            ? Number(data.expires_at) * 1000
+            : (data.expires_in ? Date.now() + Number(data.expires_in) * 1000 : getJwtExpMs(data.access_token));
+          saveAdminSession({
+            access_token: data.access_token,
+            refresh_token: data.refresh_token || adminSession.refresh_token,
+            expires_at: expMs,
+            user: data.user || adminSession.user
+          });
+          return true;
+        } catch (e) {
+          return false;
+        } finally {
+          refreshInFlight = null;
+        }
+      })();
+
+      return refreshInFlight;
+    }
+
+    async function adminFetch(url, options = {}, extraHeaders = {}) {
+      if (adminSession && adminSession.refresh_token && isAdminTokenExpiringSoon()) {
+        await refreshAdminSession();
+      }
+      const makeOpts = () => ({
+        ...options,
+        headers: adminHeaders(extraHeaders)
+      });
+      let res = await fetch(url, makeOpts());
+      if (res.status === 401 && adminSession && adminSession.refresh_token) {
+        const refreshed = await refreshAdminSession();
+        if (refreshed) {
+          res = await fetch(url, makeOpts());
+        }
+      }
+      return res;
+    }
+
     function applyStoreSettingsUI(row) {
       if (!row) return;
       if (row.wa_number !== undefined) STORE_SETTINGS.waNumber = normalizeWaNumber(String(row.wa_number || ''));
@@ -2262,6 +2338,9 @@
       requestAnimationFrame(() => modal.classList.add('is-open'));
       document.body.style.overflow = 'hidden';
       updateAdminView();
+      if (adminSession && adminSession.refresh_token && isAdminTokenExpiringSoon()) {
+        refreshAdminSession();
+      }
       lucide.createIcons();
     }
 
@@ -2352,9 +2431,13 @@
         if (!res.ok || !data.access_token) {
           throw new Error(data.error_description || data.msg || 'Email atau password salah');
         }
+        const loginExpMs = data.expires_at
+          ? Number(data.expires_at) * 1000
+          : (data.expires_in ? Date.now() + Number(data.expires_in) * 1000 : getJwtExpMs(data.access_token));
         saveAdminSession({
           access_token: data.access_token,
           refresh_token: data.refresh_token,
+          expires_at: loginExpMs,
           user: data.user || { email }
         });
         document.getElementById('admin-password').value = '';
@@ -2660,11 +2743,10 @@
 
     async function adminUpdateMenuAvailability(id, isAvailable) {
       try {
-        const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/menu_items?id=eq.${encodeURIComponent(id)}`, {
+        const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/menu_items?id=eq.${encodeURIComponent(id)}`, {
           method: 'PATCH',
-          headers: adminHeaders({ Prefer: 'return=minimal' }),
           body: JSON.stringify({ is_available: isAvailable, updated_at: new Date().toISOString() })
-        });
+        }, { Prefer: 'return=minimal' });
         if (await handleAdminAuthFailure(res)) return;
         if (!res.ok) throw new Error('Gagal update status');
         await syncMenuFromSupabase();
@@ -2677,10 +2759,9 @@
 
     async function adminDeleteMenuItem(id) {
       try {
-        const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/menu_items?id=eq.${encodeURIComponent(id)}`, {
-          method: 'DELETE',
-          headers: adminHeaders({ Prefer: 'return=minimal' })
-        });
+        const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/menu_items?id=eq.${encodeURIComponent(id)}`, {
+          method: 'DELETE'
+        }, { Prefer: 'return=minimal' });
         if (await handleAdminAuthFailure(res)) return;
         if (!res.ok) {
           const errTxt = await res.text().catch(() => '');
@@ -2741,11 +2822,10 @@
       };
 
       try {
-        const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/menu_items?on_conflict=id`, {
+        const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/menu_items?on_conflict=id`, {
           method: 'POST',
-          headers: adminHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
           body: JSON.stringify(payload)
-        });
+        }, { Prefer: 'resolution=merge-duplicates,return=minimal' });
         if (await handleAdminAuthFailure(res)) return;
         if (!res.ok) throw new Error('Gagal menyimpan produk');
         document.getElementById('admin-menu-form').classList.add('hidden');
@@ -2781,11 +2861,10 @@
       };
 
       try {
-        const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/store_settings?on_conflict=id`, {
+        const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/store_settings?on_conflict=id`, {
           method: 'POST',
-          headers: adminHeaders({ Prefer: 'resolution=merge-duplicates,return=minimal' }),
           body: JSON.stringify(payload)
-        });
+        }, { Prefer: 'resolution=merge-duplicates,return=minimal' });
         if (await handleAdminAuthFailure(res)) return;
         if (!res.ok) throw new Error('Gagal menyimpan pengaturan toko');
         applyStoreSettingsUI(payload);
@@ -2800,9 +2879,7 @@
       if (!list || !adminSession?.access_token) return;
       list.innerHTML = '<p class="text-xs text-ink-muted py-4 text-center">Memuat pesanan...</p>';
       try {
-        const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/orders?select=*&order=created_at.desc&limit=50`, {
-          headers: adminHeaders()
-        });
+        const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/orders?select=*&order=created_at.desc&limit=50`, {});
         if (res.status === 401) {
           saveAdminSession(null);
           updateAdminView();
@@ -2846,11 +2923,10 @@
 
         list.querySelectorAll('.admin-order-status').forEach(sel => {
           sel.addEventListener('change', async () => {
-            const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/orders?id=eq.${encodeURIComponent(sel.dataset.orderId)}`, {
+            const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/orders?id=eq.${encodeURIComponent(sel.dataset.orderId)}`, {
               method: 'PATCH',
-              headers: adminHeaders({ Prefer: 'return=minimal' }),
               body: JSON.stringify({ status: sel.value })
-            });
+            }, { Prefer: 'return=minimal' });
             if (await handleAdminAuthFailure(res)) return;
             if (res.ok) showToast('Status pesanan diperbarui');
           });
@@ -2869,10 +2945,9 @@
               }, 3500);
               return;
             }
-            const res = await fetch(`${SUPABASE_CONFIG.url}/rest/v1/orders?id=eq.${encodeURIComponent(btn.dataset.delOrder)}`, {
-              method: 'DELETE',
-              headers: adminHeaders({ Prefer: 'return=minimal' })
-            });
+            const res = await adminFetch(`${SUPABASE_CONFIG.url}/rest/v1/orders?id=eq.${encodeURIComponent(btn.dataset.delOrder)}`, {
+              method: 'DELETE'
+            }, { Prefer: 'return=minimal' });
             if (await handleAdminAuthFailure(res)) return;
             if (res.ok) {
               showToast('Pesanan dihapus');
