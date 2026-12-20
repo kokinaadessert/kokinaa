@@ -221,6 +221,17 @@
       opacity: 1;
       pointer-events: auto;
     }
+    @media (max-width: 639px) {
+      #admin-modal .sheet-card,
+      #detail-modal .sheet-card {
+        max-height: calc(var(--app-vh, 100dvh) - 16px);
+      }
+      #admin-modal,
+      #detail-modal {
+        padding-top: max(8px, env(safe-area-inset-top));
+        padding-bottom: max(8px, env(safe-area-inset-bottom));
+      }
+    }
     .sheet-modal .sheet-card {
       opacity: 0;
       transform: translateY(14px) scale(0.978);
@@ -602,8 +613,8 @@
   </footer>
 
   <!-- Product Detail Modal -->
-  <div id="detail-modal" class="sheet-modal fixed inset-0 z-50 hidden items-center justify-center p-4 bg-ink/45 backdrop-blur-xs">
-    <div id="detail-modal-card" class="sheet-card bg-paper rounded-2xl max-w-2xl w-full overflow-hidden shadow-panel border border-line max-h-[90vh] flex flex-col">
+  <div id="detail-modal" class="sheet-modal fixed inset-0 z-50 hidden items-start sm:items-center justify-center p-3 sm:p-4 bg-ink/45 backdrop-blur-xs overflow-y-auto">
+    <div id="detail-modal-card" class="sheet-card bg-paper rounded-2xl max-w-2xl w-full overflow-hidden shadow-panel border border-line max-h-[calc(100dvh-24px)] sm:max-h-[90dvh] flex flex-col min-h-0 my-auto">
       <div class="relative shrink-0 bg-surface">
         <img id="modal-img" src="" alt="" class="w-full h-56 sm:h-72 object-cover">
         <button id="close-modal-btn" type="button" aria-label="Tutup detail" class="absolute top-3 right-3 w-9 h-9 rounded-lg bg-white/95 text-ink border border-line hover:bg-white flex items-center justify-center transition-colors">
@@ -723,14 +734,14 @@
 
   
   <!-- Admin Panel Modal -->
-  <div id="admin-modal" class="sheet-modal fixed inset-0 z-50 hidden items-center justify-center p-3 sm:p-4 bg-ink/50 backdrop-blur-xs">
-    <div class="sheet-card bg-paper rounded-2xl max-w-4xl w-full shadow-panel border border-line max-h-[92vh] flex flex-col overflow-hidden">
-      <div class="px-5 py-4 bg-white border-b border-line flex items-center justify-between gap-3 shrink-0">
-        <div>
-          <h2 class="font-display font-semibold text-lg text-ink leading-tight">Panel Admin Kokinaa</h2>
-          <p id="admin-user-email" class="text-xs text-ink-muted">Login untuk mengelola menu, kontak, & pesanan</p>
+  <div id="admin-modal" class="sheet-modal fixed inset-0 z-50 hidden items-start sm:items-center justify-center p-2 sm:p-4 bg-ink/50 backdrop-blur-xs overflow-y-auto">
+    <div class="sheet-card bg-paper rounded-2xl max-w-4xl w-full shadow-panel border border-line max-h-[calc(100dvh-16px)] sm:max-h-[90dvh] flex flex-col overflow-hidden min-h-0 my-auto">
+      <div class="px-4 sm:px-5 py-3.5 sm:py-4 bg-white border-b border-line flex items-center justify-between gap-3 shrink-0">
+        <div class="min-w-0 flex-1">
+          <h2 class="font-display font-semibold text-base sm:text-lg text-ink leading-tight truncate">Panel Admin Kokinaa</h2>
+          <p id="admin-user-email" class="text-xs text-ink-muted truncate">Login untuk mengelola menu, kontak, & pesanan</p>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 shrink-0">
           <button id="admin-logout-btn" type="button" class="hidden px-3 py-1.5 rounded-lg text-xs font-medium border border-line text-ink-secondary hover:text-ink hover:bg-surface transition-colors">
             Keluar
           </button>
@@ -3074,9 +3085,21 @@
           ticking = true;
         }
       }, { passive: true });
+      function updateAppViewportHeight() {
+        const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+        if (vh && vh > 0) {
+          document.documentElement.style.setProperty('--app-vh', `${Math.round(vh)}px`);
+        }
+      }
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', updateAppViewportHeight);
+        window.visualViewport.addEventListener('scroll', updateAppViewportHeight);
+      }
       window.addEventListener('resize', () => {
+        updateAppViewportHeight();
         if (typeof positionCategoryPill === 'function') positionCategoryPill(false);
       });
+      updateAppViewportHeight();
       updateScrollUI();
     })();
   </script>
